@@ -9,6 +9,7 @@ struct ShibaPetView: View {
     @State private var logTail: String = ""
 
     private let frameTimer = Timer.publish(every: 0.125, on: .main, in: .common).autoconnect()
+    private let logTimer = Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()
 
     private var title: String {
         switch phase {
@@ -70,6 +71,11 @@ struct ShibaPetView: View {
         .onReceive(frameTimer) { _ in
             guard !petFrames.isEmpty else { return }
             frameIndex = (frameIndex + 1) % petFrames.count
+        }
+        .onReceive(logTimer) { _ in
+            if !isEnabled {
+                logTail = ShibaPetLogTail(14)
+            }
         }
     }
 

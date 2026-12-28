@@ -19,6 +19,22 @@
 
 ---
 
+## 0. 当前构建状态（v3 精简安装器）
+
+真机日志测出：**Duo RemoteCall 每次 dispatch ≈ 1.3–1.6 秒**（每次回复前要对 `thread_options`
+做一次 worker 内核写 + transport quiesce）。v2 的完整安装约 840 次 dispatch ≈ 20+ 分钟，
+不现实。于是这一版的安装器（`shiba_pet_install.inc` v3）砍到约 **140 次 dispatch（≈ 4–5 分钟）**：
+
+* 柴犬 8 帧小跑（`UIImageView.animationImages`）；App 端把 20 张 PNG 打成一个二进制 plist
+  (`http://127.0.0.1:PORT/sprites.bplist`) 一次 HTTP 取回，之后每帧 3 次 dispatch；
+* 窗口固定在 402×874 屏幕的 (121, 520) 160×160 pt——**没有巡逻**（也因此命中区固定，交互永远点得到）；
+* 3 个互动：**单击 → 爱心**、**双击 → 汪!**、**长按 0.45s → Zzz**（各 4 帧，末帧空白，播完自动消失）；
+* 没有旧窗口清理、没有滑动/转圈特效——这些在 git 历史里的 v2 代码中，等 dispatch 成本能降低再启用；
+* run-loop check-in 改为**墙钟每 12 秒**（或 64 次 dispatch，先到为准）。
+
+
+---
+
 ## 1. 它是什么
 
 * **应用名**：柴犬桌宠（`ShibaPet.app`，bundle id `com.revealer.shibapet`）

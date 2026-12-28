@@ -25,6 +25,7 @@ static char *gShibaSpriteDirCopy = NULL;
 static NSString *gStagedSpriteDir = nil;
 static NSString *gShibaSpriteRoot = nil;
 static int gShibaSpriteListenFD = -1;
+static NSData *gShibaSpritePlist = nil;
 
 static NSString *ShibaLogPath(void)
 {
@@ -119,9 +120,14 @@ static void ShibaSpriteServerLoop(void)
             close(fd);
             continue;
         }
-        NSString *file = [gShibaSpriteRoot
-            stringByAppendingPathComponent:[NSString stringWithUTF8String:name]];
-        NSData *data = [NSData dataWithContentsOfFile:file];
+        NSData *data = nil;
+        if (strcmp(name, "sprites.bplist") == 0) {
+            data = gShibaSpritePlist;
+        } else {
+            NSString *file = [gShibaSpriteRoot
+                stringByAppendingPathComponent:[NSString stringWithUTF8String:name]];
+            data = [NSData dataWithContentsOfFile:file];
+        }
         if (data.length == 0) {
             const char *notFound =
                 "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
@@ -138,6 +144,44 @@ static void ShibaSpriteServerLoop(void)
         ShibaSpriteSendAll(fd, data.bytes, data.length);
         close(fd);
     }
+}
+
+/* One binary plist with 20 PNG blobs: 8 pet trot frames, then 3 effect
+ * sequences of 4 frames (hearts / bark / sleep), each ending on a blank
+ * frame.  The installer fetches this single URL -> 1 remote dispatch per
+ * frame afterwards (objectAtIndex + imageWithData + addObject). */
+static NSData *ShibaBuildSpritePlist(NSString *root)
+{
+    NSArray<NSString *> *names = @[
+        @"pet_00.png", @"pet_01.png", @"pet_02.png", @"pet_03.png",
+        @"pet_04.png", @"pet_05.png", @"pet_06.png", @"pet_07.png",
+        @"fx_pet_01.png", @"fx_pet_04.png", @"fx_pet_07.png", @"fx_pet_11.png",
+        @"fx_bark_01.png", @"fx_bark_04.png", @"fx_bark_07.png", @"fx_bark_09.png",
+        @"fx_sleep_01.png", @"fx_sleep_05.png", @"fx_sleep_09.png", @"fx_sleep_11.png",
+    ];
+    NSMutableArray<NSData *> *blobs = [NSMutableArray arrayWithCapacity:names.count];
+    for (NSString *name in names) {
+        NSData *data = [NSData dataWithContentsOfFile:
+            [root stringByAppendingPathComponent:name]];
+        if (data.length == 0) {
+            ShibaLog([NSString stringWithFormat:@"sprite blob missing: %@", name]);
+            return nil;
+        }
+        [blobs addObject:data];
+    }
+    NSError *err = nil;
+    NSData *plist = [NSPropertyListSerialization dataWithPropertyList:blobs
+                        format:NSPropertyListBinaryFormat_v1_0
+                        options:0
+                        error:&err];
+    if (plist.length == 0) {
+        ShibaLog([NSString stringWithFormat:@"sprite plist failed: %@",
+            err.localizedDescription ?: @"unknown"]);
+        return nil;
+    }
+    ShibaLog([NSString stringWithFormat:@"sprite plist ready (%lu bytes, %lu blobs)",
+        (unsigned long)plist.length, (unsigned long)blobs.count]);
+    return plist;
 }
 
 static BOOL ShibaSpriteServerStart(NSString *root)
@@ -298,6 +342,12 @@ void ShibaPetRun(void (^phase)(ShibaPhase))
         free(gShibaSpriteDirCopy);
         gShibaSpriteDirCopy = strdup(spriteRoot.fileSystemRepresentation);
         gShibaPetSpriteDir = gShibaSpriteDirCopy;
+        gShibaSpritePlist = ShibaBuildSpritePlist(spriteRoot);
+        if (!gShibaSpritePlist) {
+            ShibaLog(@"精灵 plist 构建失败");
+            report(ShibaPhaseFailed);
+            return;
+        }
         if (ShibaSpriteServerStart(spriteRoot)) {
             ShibaLog([NSString stringWithFormat:
                 @"sprite server listening on 127.0.0.1:%d", gShibaPetSpritePort]);

@@ -4,6 +4,9 @@
 放到 iPhone 主屏幕上：它自己满屏溜达、尾巴摇、会眨眼；点它、双击、长按、滑动都会触发不同的
 宠物动作，像以前的 QQ 宠物一样，退出 App 后继续待在桌面上。
 
+**已构建（GitHub Actions，未签名 IPA）**：[ShibaPet-unsigned.ipa](https://github.com/fucknima/ShibaPet/releases/download/shibapet-latest/ShibaPet-unsigned.ipa) · [sha256](https://github.com/fucknima/ShibaPet/releases/download/shibapet-latest/ShibaPet-unsigned.ipa.sha256) · [发布页](https://github.com/fucknima/ShibaPet/releases/tag/shibapet-latest)
+（CI 用 Xcode 27.1 编译，IPA 内已确认含 `kernelcache.iPhone19,2-24A446` 与 `shiba-sprites/`；自签后安装。）
+
 > 本仓库是 Terminus 的衍生项目（GPL-3.0，见 `LICENSE.txt`）。内核利用、KASLR、Duo
 > RemoteCall 等底层代码来自 Revealer-team/Terminus，未做改动；新增的是 `shiba/` 下的
 > 桌面宠物应用、精灵美术、SpringBoard 宠物安装器、kernelcache 打包脚本。

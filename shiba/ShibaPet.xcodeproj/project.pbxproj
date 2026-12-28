@@ -143,6 +143,7 @@
 				A40000000000000000000008 /* kaslr */,
 				A40000000000000000000009 /* third_party */,
 				A40000000000000000000007 /* resources */,
+				B40000000000000000000001 /* shiba resources */,
 				A40000000000000000000003 /* Frameworks */,
 				A40000000000000000000004 /* Products */,
 			);
@@ -238,11 +239,18 @@
 				A2000000000000000000002F /* read_h12_template.hwx */,
 				A2000000000000000000002E /* zero_h12_template.hwx */,
 				A20000000000000000000015 /* zero_h18_template.hwx */,
+			);
+			path = ../resources;
+			sourceTree = "<group>";
+		};
+		B40000000000000000000001 /* shiba resources */ = {
+			isa = PBXGroup;
+			children = (
 				B20000000000000000000001 /* shibapet */,
 				B20000000000000000000002 /* kernelcache.iPhone19,2-24A446 */,
 				B20000000000000000000003 /* kernelcache.iPhone19,2-24A446.manifest.json */,
 			);
-			path = ../resources;
+			path = resources;
 			sourceTree = "<group>";
 		};
 		A40000000000000000000003 /* Frameworks */ = {

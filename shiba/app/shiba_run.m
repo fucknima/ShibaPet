@@ -72,7 +72,7 @@ static NSString *ShibaStageSprites(NSError **errorOut)
     NSArray<NSString *> *names = [fm contentsOfDirectoryAtPath:source error:nil];
     NSMutableArray<NSString *> *pngs = [NSMutableArray array];
     for (NSString *name in names) {
-        if ([name.pathExtension.lowercasedString isEqualToString:@"png"]) {
+        if ([name.pathExtension.lowercaseString isEqualToString:@"png"]) {
             [pngs addObject:name];
         }
     }

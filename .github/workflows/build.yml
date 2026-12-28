@@ -1,0 +1,98 @@
+name: Build ShibaPet IPA
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: shibapet-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          xcodebuild -list -project shiba/ShibaPet.xcodeproj
+
+      - name: Verify bundled kernelcache
+        shell: bash
+        run: |
+          set -euo pipefail
+          f=shiba/resources/kernelcache.iPhone19,2-24A446
+          test -s "$f"
+          echo "ce84f1d4f833d8a92a08f82f24f1d89d990d6f380870f08b60627ef45f7f6b33  $f" > /tmp/kc.sha256
+          shasum -a 256 -c /tmp/kc.sha256
+
+      - name: Repo self-checks
+        run: python3 shiba/tools/verify_repo.py
+
+      - name: Build ShibaPet
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project shiba/ShibaPet.xcodeproj \
+            -scheme ShibaPet \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$PWD/.derivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+          APP="$PWD/.derivedData/Build/Products/Release-iphoneos/ShibaPet.app"
+          test -d "$APP"
+          test -x "$APP/ShibaPet"
+          test -f "$APP/kernelcache.iPhone19,2-24A446"
+          test -f "$APP/shibapet/pet_00.png"
+          test -f "$APP/shibapet/fx_bark_00.png"
+          plutil -lint "$APP/Info.plist"
+          echo "APP=$APP" >> "$GITHUB_ENV"
+
+      - name: Package unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts Payload
+          cp -R "$APP" Payload/
+          zip -qry artifacts/ShibaPet-unsigned.ipa Payload
+          unzip -tqq artifacts/ShibaPet-unsigned.ipa
+          shasum -a 256 artifacts/ShibaPet-unsigned.ipa > artifacts/ShibaPet-unsigned.ipa.sha256
+          ls -lh artifacts
+          cat artifacts/ShibaPet-unsigned.ipa.sha256
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: ShibaPet-unsigned
+          path: |
+            artifacts/ShibaPet-unsigned.ipa
+            artifacts/ShibaPet-unsigned.ipa.sha256
+          if-no-files-found: error
+
+      - name: Publish latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=shibapet-latest
+          title="ShibaPet latest build"
+          notes="Unsigned ShibaPet.ipa built from [$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA). Bundle id com.revealer.shibapet; targets iPhone19,2 / 27.0.1 (24A446) and iPhone19,4 / 27.1 (24A94425)."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release upload "$tag" artifacts/ShibaPet-unsigned.ipa artifacts/ShibaPet-unsigned.ipa.sha256 --clobber
+            gh release edit "$tag" --target "$GITHUB_SHA" --title "$title" --notes "$notes" --latest
+          else
+            gh release create "$tag" artifacts/ShibaPet-unsigned.ipa artifacts/ShibaPet-unsigned.ipa.sha256 --target "$GITHUB_SHA" --title "$title" --notes "$notes" --latest
+          fi

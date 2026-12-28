@@ -76,7 +76,7 @@ typedef struct {
     RCDuoExceptionMessage *pending;
     BOOL *pendingActive;
     krw_log_block_t logger;
-    NSError **error;
+    NSError *__autoreleasing *error;
 
     uint64_t objcMsgSend;
     uint64_t mallocFn;

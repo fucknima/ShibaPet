@@ -2600,7 +2600,9 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay,
     BOOL dummyMutexSafe = YES;
     BOOL guardPatched = NO, guardFieldsPatched = NO;
     BOOL injectionPatched = NO;
-    BOOL readSessionOpen = NO, postWakeRestored = NO;
+    BOOL readSessionOpen = NO, replyReadSessionOpen = NO;
+    BOOL postWakeRestored = NO;
+    NSError *replySessionError = nil;
     BOOL firstExceptionReceived = NO, firstExceptionReplied = NO;
     BOOL returnExceptionReceived = NO, returnExceptionReplied = NO;
     BOOL targetParked = NO;
@@ -2978,6 +2980,20 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay,
         goto cleanup;
     }
 
+    /* One bulk read session for the whole reply phase: the getpid preflight,
+     * the overlay RemoteCall, guard restore and state restore all clear
+     * thread_options through krw_kwrite64_observed (observed store, immediate
+     * unload acknowledgement) instead of the composed exact route with its
+     * 1.2 s H18 control settle per write. */
+    replyReadSessionOpen = RCReadSessionBegin(&replySessionError,
+                                              @"reply-bulk");
+    if (replyReadSessionOpen) {
+        RCLog(logger, @"RC DUO REPLY bulk_session=begin");
+    } else {
+        RCLog(logger, @"RC DUO REPLY bulk_session=unavailable error=%@",
+              replySessionError.localizedDescription ?: @"unknown");
+    }
+
     RCDuoThreadState callState = firstException.state;
     uint64_t signedPC = 0, signedLR = 0;
     BOOL noPtrauthDispatch =
@@ -3139,6 +3155,14 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay,
     success = YES;
 
 cleanup:
+    if (replyReadSessionOpen) {
+        if (RCReadSessionEnd(&replySessionError, @"reply-bulk cleanup")) {
+            replyReadSessionOpen = NO;
+            RCLog(logger, @"RC DUO REPLY bulk_session=end");
+        } else if (!operationError) {
+            operationError = replySessionError;
+        }
+    }
     if (readSessionOpen) {
         NSError *sessionError = nil;
         if (RCReadSessionEnd(&sessionError,

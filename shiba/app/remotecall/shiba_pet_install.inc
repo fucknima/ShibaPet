@@ -11,7 +11,7 @@
 // still gives a living, interactive pet:
 //
 //   * one 160x160 pt UIWindow (fixed spot, centre of the 402x874 screen)
-//   * one UIImageView playing 8 trot frames (animationImages, ~8 fps)
+//   * one UIImageView playing the 6-frame Mugi Shiba walk cycle
 //   * three one-shot effect views (hearts / 汪! / Zzz), 4 frames each ending
 //     on a blank frame, triggered by -startAnimating via UIKit gesture
 //     recognizers (single tap / double tap / long press)
@@ -30,7 +30,7 @@
 #define SHIBA_WINDOW_SIDE       160.0
 #define SHIBA_WINDOW_X          121.0   /* 402x874 pt: x 121..281 */
 #define SHIBA_WINDOW_Y          520.0   /* y 520..680 */
-#define SHIBA_PET_FRAMES        8
+#define SHIBA_PET_FRAMES        6
 #define SHIBA_FX_TYPES          3
 #define SHIBA_FX_FRAMES         4
 #define SHIBA_CHECKIN_INTERVAL  12.0
@@ -38,7 +38,7 @@
 #define SHIBA_POOL_MAX          2048
 #define SHIBA_SCRATCH           0x50
 
-/* blob layout of sprites.bplist: 8 pet frames, then 3 fx x 4 frames */
+/* blob layout of sprites.bplist: 6 Mugi walk frames, then 3 fx x 4 frames */
 #define SHIBA_BLOB(pet, fx, f)  ((pet) + (fx) * SHIBA_FX_FRAMES + (f))
 
 extern int gShibaPetSpritePort;

@@ -146,15 +146,16 @@ static void ShibaSpriteServerLoop(void)
     }
 }
 
-/* One binary plist with 20 PNG blobs: 8 pet trot frames, then 3 effect
- * sequences of 4 frames (hearts / bark / sleep), each ending on a blank
- * frame.  The installer fetches this single URL -> 1 remote dispatch per
- * frame afterwards (objectAtIndex + imageWithData + addObject). */
+/* One binary plist with 18 PNG blobs: a 6-frame Mugi Shiba walk cycle, then
+ * 3 effect sequences of 4 frames (hearts / bark / sleep), each ending on a
+ * blank frame.  The installer fetches this single URL -> 1 remote dispatch
+ * per frame afterwards (objectAtIndex + imageWithData + addObject). */
 static NSData *ShibaBuildSpritePlist(NSString *root)
 {
     NSArray<NSString *> *names = @[
-        @"pet_00.png", @"pet_01.png", @"pet_02.png", @"pet_03.png",
-        @"pet_04.png", @"pet_05.png", @"pet_06.png", @"pet_07.png",
+        /* 6-frame Mugi walk cycle (cartoon Shiba art from terminus-shiba) */
+        @"mugi_walk0.png", @"mugi_walk1.png", @"mugi_walk2.png",
+        @"mugi_walk3.png", @"mugi_walk4.png", @"mugi_walk5.png",
         @"fx_pet_01.png", @"fx_pet_04.png", @"fx_pet_07.png", @"fx_pet_11.png",
         @"fx_bark_01.png", @"fx_bark_04.png", @"fx_bark_07.png", @"fx_bark_09.png",
         @"fx_sleep_01.png", @"fx_sleep_05.png", @"fx_sleep_09.png", @"fx_sleep_11.png",

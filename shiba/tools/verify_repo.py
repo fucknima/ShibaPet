@@ -30,6 +30,7 @@ def main():
     sprites = os.path.join(SHIBA, "resources", "shiba-sprites")
     names = {"blank.png"}
     names.update(f"pet_{i:02d}.png" for i in range(8))
+    names.update(f"mugi_walk{i}.png" for i in range(6))
     names.update(f"fx_pet_{i:02d}.png" for i in range(12))
     names.update(f"fx_bark_{i:02d}.png" for i in range(10))
     names.update(f"fx_sleep_{i:02d}.png" for i in range(12))
@@ -41,8 +42,12 @@ def main():
     check(names == have, f"sprites: {len(have)} files match the 77 expected names")
     try:
         from PIL import Image
-        sizes = {Image.open(os.path.join(sprites, n)).size for n in list(names)[:6]}
-        check(sizes == {(480, 480)}, f"sprite frames are 480x480 (got {sizes})")
+        pet_sizes = {Image.open(os.path.join(sprites, f"pet_{i:02d}.png")).size
+                     for i in range(8)}
+        mugi_sizes = {Image.open(os.path.join(sprites, f"mugi_walk{i}.png")).size
+                      for i in range(6)}
+        check(pet_sizes == {(480, 480)}, f"pet frames are 480x480 (got {pet_sizes})")
+        check(mugi_sizes == {(256, 256)}, f"mugi frames are 256x256 (got {mugi_sizes})")
     except Exception as exc:  # pragma: no cover
         print("  skip PIL size check:", exc)
 

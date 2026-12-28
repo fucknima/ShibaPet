@@ -11,7 +11,7 @@
 > RemoteCall 等底层代码来自 Revealer-team/Terminus，未做改动；新增的是 `shiba/` 下的
 > 桌面宠物应用、精灵美术、SpringBoard 宠物安装器、kernelcache 打包脚本。
 
-![sprite sheet](shiba/docs/pet_sheet.png)
+![mugi shiba](shiba/docs/mugi_sheet.png)
 
 ![trot](shiba/docs/shiba_trot.gif)
 
@@ -19,19 +19,24 @@
 
 ---
 
-## 0. 当前构建状态（v3 精简安装器）
+## 0. 当前构建状态（v3.1：回复期 bulk 会话 + Mugi 柴犬）
 
-真机日志测出：**Duo RemoteCall 每次 dispatch ≈ 1.3–1.6 秒**（每次回复前要对 `thread_options`
-做一次 worker 内核写 + transport quiesce）。v2 的完整安装约 840 次 dispatch ≈ 20+ 分钟，
-不现实。于是这一版的安装器（`shiba_pet_install.inc` v3）砍到约 **140 次 dispatch（≈ 4–5 分钟）**：
+**速度**：参考 `/root/terminus-shiba`（v1.2/v1.3）的做法，在第一个 trap 之后为整个
+回复期开一个常驻的 bulk read session（`RCReadSessionBegin(@"reply-bulk")`），让
+getpid 预检、overlay RemoteCall、guard/state restore 的每次 `thread_options` 清除都走
+`krw_kwrite64_observed`（observed store，立即 unload 确认），而不是带 1.2 秒 H18 settle
+的 composed exact 路线。原来每次 dispatch ≈1.6 秒（≈140 次 dispatch 要 5–6 分钟），
+改完后整个安装显著缩短。
 
-* 柴犬 8 帧小跑（`UIImageView.animationImages`）；App 端把 20 张 PNG 打成一个二进制 plist
-  (`http://127.0.0.1:PORT/sprites.bplist`) 一次 HTTP 取回，之后每帧 3 次 dispatch；
-* 窗口固定在 402×874 屏幕的 (121, 520) 160×160 pt——**没有巡逻**（也因此命中区固定，交互永远点得到）；
-* 3 个互动：**单击 → 爱心**、**双击 → 汪!**、**长按 0.45s → Zzz**（各 4 帧，末帧空白，播完自动消失）；
-* 没有旧窗口清理、没有滑动/转圈特效——这些在 git 历史里的 v2 代码中，等 dispatch 成本能降低再启用；
-* run-loop check-in 改为**墙钟每 12 秒**（或 64 次 dispatch，先到为准）。
+**美术**：柴犬换成 `/root/terminus-shiba` 项目 git 历史里的 Mugi 柴犬（6 帧走路循环，
+`mugi_walk0..5.png`，256×256）。之前 code-drawn 的柴犬确实不像柴犬，已弃用（旧帧仍
+留在 `shiba-sprites/` 里但不再进 plist）。
 
+* 柴犬 6 帧走路循环（`UIImageView.animationImages`）；App 端把 18 张 PNG（6 走路 +
+  3 组特效 × 4 帧）打成一个二进制 plist (`http://127.0.0.1:PORT/sprites.bplist`) 一次取回；
+* 窗口固定在 402×874 屏幕的 (121, 520) 160×160 pt；
+* 3 个互动：**单击 → 爱心**、**双击 → 汪!**、**长按 0.45s → Zzz**（各 4 帧，末帧空白）；
+* run-loop check-in 按墙钟每 12 秒（或 64 次 dispatch）。
 
 ---
 

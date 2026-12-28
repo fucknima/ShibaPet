@@ -94,7 +94,7 @@ Terminus 的 Duo RemoteCall 能在 SpringBoard 主线程上发 `objc_msgSend` / 
 | 互动 | 7 个 UIKit 手势识别器，`initWithTarget:action:` 的 action 直接指向各特效 `UIImageView` 的 **0 参数** `-startAnimating`；arm64 的 target-action 会多传一个 sender 寄存器，0 参方法正好忽略它 | 单击 / 双击 / 长按 / 上滑 / 左滑 / 右滑 / 双指轻点；`requireGestureRecognizerToFail:` 处理单击与双击竞争 |
 | 特效一次性 | 每个特效图层的 `animationRepeatCount=1`，帧序列以**全透明帧**结尾 | 播完自动隐形，下次 `startAnimating` 重新从第 0 帧开始 |
 | 巡逻 | `CAKeyframeAnimation`（keyPath `position`）加在 `window.layer` 上：19 个 `NSValue(CGPoint)` 关键点（9 个航点各停 1.8 s、走 1.8 s、回到 P0 闭合成环），`repeatCount=1e9` | `NSValue valueWithBytes:objCType:"{CGPoint=dd}"`；`setDuration:`/`setRepeatCount:` 走 NSInvocation |
-| 点击命中区跟随 | UIKit 的 hit-test 用的是 **model layer**，不是 presentation layer。所以安装器用 `NSInvocation` 预排了 72 个 `[window setCenter:航点]` 的 `performSelector:withObject:afterDelay:` 定时器：每 3.6 s 一个，在柴犬走到每个航点的瞬间把 model 中心挪过去 | 覆盖约 **4.3 分钟**的巡逻（12 圈）；之后视觉继续无限巡逻，命中区停在最后一个航点——**柴犬每次路过那里都还能点**。想刷新覆盖范围，回 App 再点一次按钮即可 |
+| 点击命中区跟随 | UIKit 的 hit-test 用的是 **model layer**，不是 presentation layer。所以安装器用 `NSInvocation` 预排了 20 个 `[window setCenter:航点]` 的 `performSelector:withObject:afterDelay:` 定时器：每 3.6 s 一个，在柴犬走到每个航点的瞬间把 model 中心挪过去 | 覆盖约 **72 秒**的巡逻（2 圈多）；之后视觉继续无限巡逻，命中区停在最后一个航点——**柴犬每次路过那里都还能点**。想刷新覆盖范围，回 App 再点一次按钮即可 |
 | 屏幕尺寸 | `[UIScreen mainScreen] valueForKey:@"bounds"]` → `description` → 逐字符 `characterAtIndex:` 读回 | 解析失败回退 393×852（iPhone 17 Pro 尺寸） |
 
 ### 安全设计（「不要搞崩手机」）
@@ -105,15 +105,15 @@ Terminus 的 Duo RemoteCall 能在 SpringBoard 主线程上发 `objc_msgSend` / 
 * **只动自己**：安装前按 tag 找到旧柴犬窗口并隐藏/移除，不触碰其它窗口；
 * **krw 清理**：沿用 Terminus 的 `krw_deinit`；Duo worker 被隔离（quarantined）时跳过
   内核清理并明确提示重启；
-* **run-loop 让路**：安装器每 64 条远程消息插 1 秒 `CFRunLoopRunInMode`（`RCDuoRemotePhasePause`），
-  避免把 SpringBoard 主线程顶到 watchdog；不使用 24A446 上被禁用的 12 秒 nested
+* **run-loop 让路**：安装开始先做一次 `CFRunLoopRunInMode` 让路，之后按**墙钟每 2.5 秒**（或每 96 条远程调用）插 1 秒 `CFRunLoopRunInMode`（`RCDuoRemotePhasePause`），
+  避免把 SpringBoard 主线程顶到 watchdog（watchdog 是时间问题，不能按调用条数固定节流）；不使用 24A446 上被禁用的 12 秒 nested
   final-commit 循环；
-* **定时器数量有界**：72 个一次性 NSInvocation 定时器，随触发逐个释放；
+* **定时器数量有界**：20 个一次性 NSInvocation 定时器，随触发逐个释放；
 * **重启可恢复**：装不上/半途失败 → 重启 → 再试（与 Terminus Demo 的约定一致）。
 
 ### 已知限制（如实写清）
 
-1. 「点击命中区跟随」只预排 72 个事件（约 4.3 分钟，12 圈巡逻）。之后**视觉**继续无限
+1. 「点击命中区跟随」只预排 20 个事件（约 72 秒，2 圈多巡逻）。之后**视觉**继续无限
    巡逻，但**只有柴犬路过最后一个同步航点时**才能点中。想续期：回 App 再点一次按钮
    （会先收旧柴犬再装新的，几秒钟的事）。
 2. 桌面柴犬的「互动」是特效层（爱心 / 气泡 / Zzz / 尘土 / 星星），柴犬本体始终是小跑循环，

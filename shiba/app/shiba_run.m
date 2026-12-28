@@ -35,14 +35,18 @@ static void ShibaLog(NSString *line)
 {
     static NSFileHandle *handle;
     static dispatch_once_t once;
+    static CFAbsoluteTime origin;
     dispatch_once(&once, ^{
+        origin = CFAbsoluteTimeGetCurrent();
         NSString *path = ShibaLogPath();
         [NSFileManager.defaultManager createFileAtPath:path contents:nil attributes:nil];
         handle = [NSFileHandle fileHandleForWritingAtPath:path];
         [handle seekToEndOfFile];
     });
-    NSLog(@"[ShibaPet] %@", line);
-    NSData *data = [[line stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
+    NSString *stamped = [NSString stringWithFormat:@"[%7.1f] %@",
+        CFAbsoluteTimeGetCurrent() - origin, line];
+    NSLog(@"[ShibaPet] %@", stamped);
+    NSData *data = [[stamped stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
     @try {
         [handle writeData:data];
     } @catch (__unused NSException *exception) {

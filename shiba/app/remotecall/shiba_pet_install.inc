@@ -41,10 +41,11 @@
 #define SHIBA_MOVE_SECONDS      1.8
 #define SHIBA_SPOT_PERIOD       (SHIBA_HOLD_SECONDS + SHIBA_MOVE_SECONDS)
 #define SHIBA_WALK_DURATION     (SHIBA_SPOT_PERIOD * SHIBA_SPOTS) /* 32.4 s */
-#define SHIBA_SYNC_EVENTS       72      /* ~4.3 minutes of hit-box sync   */
+#define SHIBA_SYNC_EVENTS       20      /* ~72 s of hit-box sync          */
 #define SHIBA_SYNC_LEAD_SECONDS 0.30
-#define SHIBA_CHECKIN_EVERY     64
-#define SHIBA_POOL_MAX          16384
+#define SHIBA_CHECKIN_INTERVAL  2.5   /* seconds of remote calls between run-loop check-ins */
+#define SHIBA_CHECKIN_MAX_MESSAGES 96  /* hard cap in case the clock stalls */
+#define SHIBA_POOL_MAX          8192
 #define SHIBA_SCRATCH_BLOCK     0x50    /* setjmp spill writes 80 bytes    */
 #define SHIBA_FX_TYPES          7
 #define SHIBA_PET_FRAMES        8
@@ -86,6 +87,10 @@ typedef struct {
     uint64_t difftimeFn;
     uint64_t runLoopFn;
     uint64_t runLoopMode;
+    uint64_t atofFn;
+    uint64_t strrchrFn;
+    uint64_t strchrFn;
+    uint64_t strtolFn;
 
     uint64_t strCls;
     uint64_t dataCls;
@@ -118,11 +123,8 @@ typedef struct {
     uint64_t floatScratch;
 
     size_t offPetUrl[SHIBA_PET_FRAMES];
-    size_t offPetPath[SHIBA_PET_FRAMES];
     size_t offFxUrl[SHIBA_FX_TYPES][SHIBA_MAX_FX_FRAMES];
-    size_t offFxPath[SHIBA_FX_TYPES][SHIBA_MAX_FX_FRAMES];
     size_t offBlankUrl;
-    size_t offBlankPath;
     size_t offPosition;
     size_t offCGPoint;
     size_t offRoamKey;
@@ -130,6 +132,7 @@ typedef struct {
 
     int msgCount;
     int checkins;
+    CFAbsoluteTime lastCheckin;
     BOOL failed;
 } ShibaCtx;
 
@@ -151,10 +154,17 @@ static BOOL shiba_checkin(ShibaCtx *c)
 
 static BOOL shiba_before_msg(ShibaCtx *c)
 {
+    CFAbsoluteTime now;
+    BOOL ok;
     if (c->failed) return NO;
-    if (++c->msgCount < SHIBA_CHECKIN_EVERY) return YES;
+    c->msgCount++;
+    now = CFAbsoluteTimeGetCurrent();
+    if (now - c->lastCheckin < SHIBA_CHECKIN_INTERVAL &&
+        c->msgCount < SHIBA_CHECKIN_MAX_MESSAGES) return YES;
     c->msgCount = 0;
-    return shiba_checkin(c);
+    ok = shiba_checkin(c);
+    c->lastCheckin = CFAbsoluteTimeGetCurrent();
+    return ok;
 }
 
 static uint64_t shiba_msg(ShibaCtx *c, uint64_t recv, const char *sel, int nargs,
@@ -195,15 +205,23 @@ static uint64_t shiba_call(ShibaCtx *c, uint64_t fn, const uint64_t *args,
     return result;
 }
 
-/* Leaves a double value in the target thread's d0 register (difftime return). */
-static void shiba_d0(ShibaCtx *c, double value)
+static BOOL shiba_put_block(ShibaCtx *c, uint64_t addr, const void *data,
+                            size_t length);
+
+/* Leaves a double in the target thread's d0 register by calling
+ * atof(<remote string>) -- the returned double stays in d0 across the
+ * exception round trip.  (difftime only handles integer time_t values.) */
+static void shiba_d0_literal(ShibaCtx *c, const char *literal)
 {
-    uint64_t args[2] = {0, 0};
-    double v = value;
-    memcpy(&args[0], &v, sizeof(v));
-    (void)shiba_call(c, c->difftimeFn, args, 2, NULL);
-    /* A check-in between difftime and the consumer would clobber d0. */
+    uint64_t args[1] = {0};
+    if (c->failed) return;
+    if (!shiba_put_block(c, c->doubleScratch, literal,
+                         strlen(literal) + 1)) return;
+    args[0] = c->doubleScratch;
+    (void)shiba_call(c, c->atofFn, args, 1, NULL);
+    /* No check-in may run between atof and the consumer or d0 is lost. */
     c->msgCount = 0;
+    c->lastCheckin = CFAbsoluteTimeGetCurrent();
 }
 
 /* Writes up to 80 controlled bytes into remote memory through setjmp():
@@ -214,6 +232,7 @@ static BOOL shiba_spill(ShibaCtx *c, uint64_t target, const void *data,
     uint64_t words[10] = {0};
     uint64_t args[1] = {target};
     if (c->failed || length > 80) return NO;
+    if (!shiba_before_msg(c)) return NO;
     memcpy(words, data, length);
     if (!RCDuoRemoteDispatch(c->signer, c->targetThread,
             c->targetOriginalOptions, c->exceptionPort, c->pending,
@@ -316,33 +335,21 @@ static BOOL shiba_set_float(ShibaCtx *c, uint64_t obj, const char *sel,
     return shiba_inv_run(c, inv, obj);
 }
 
-/* Loads one 3x sprite PNG as a UIImage whose point size is 160x160.
- * Primary transport: the sprite HTTP server the app runs on 127.0.0.1 (the
- * file-system sandbox keeps SpringBoard away from the app container).
- * Fallback: the bundle path, in case SpringBoard may read it. */
-static uint64_t shiba_image(ShibaCtx *c, size_t urlOffset, size_t pathOffset,
-                            BOOL *okOut)
+/* Loads one sprite PNG, fetched over loopback from the sprite HTTP server
+ * the app runs (the file-system sandbox keeps SpringBoard away from the app
+ * container).  imageWithData: gives a scale-1 480 pt image; the 160x160 pt
+ * UIImageView scales it down by exactly 3x, pixel-perfect on a 3x display. */
+static uint64_t shiba_image(ShibaCtx *c, size_t urlOffset, BOOL *okOut)
 {
     BOOL ok = NO;
-    uint64_t data = 0, image = 0;
     uint64_t string = shiba_nsstring(c, urlOffset);
+    uint64_t url = 0, data = 0, image = 0;
     if (!string) { if (okOut) *okOut = NO; return 0; }
-    uint64_t url = shiba_msg(c, c->urlCls, "URLWithString:", 1, string, 0, 0, 0, &ok);
-    if (ok && url) {
-        data = shiba_msg(c, c->dataCls, "dataWithContentsOfURL:", 1, url, 0, 0, 0, &ok);
-        if (!ok) data = 0;
-    }
-    if (!data) {
-        uint64_t path = shiba_nsstring(c, pathOffset);
-        if (path) {
-            data = shiba_msg(c, c->dataCls, "dataWithContentsOfFile:", 1, path, 0, 0, 0, &ok);
-            if (!ok) data = 0;
-        }
-    }
-    if (!data) { if (okOut) *okOut = NO; return 0; }
-    shiba_keep(c, data);
-    shiba_d0(c, 3.0); /* 480 px art in a 160 pt view */
-    image = shiba_msg(c, c->imgCls, "imageWithData:scale:", 1, data, 0, 0, 0, &ok);
+    url = shiba_msg(c, c->urlCls, "URLWithString:", 1, string, 0, 0, 0, &ok);
+    if (!ok || !url) { if (okOut) *okOut = NO; return 0; }
+    data = shiba_msg(c, c->dataCls, "dataWithContentsOfURL:", 1, url, 0, 0, 0, &ok);
+    if (!ok || !data) { if (okOut) *okOut = NO; return 0; }
+    image = shiba_msg(c, c->imgCls, "imageWithData:", 1, data, 0, 0, 0, &ok);
     if (!ok || !image) { if (okOut) *okOut = NO; return 0; }
     if (okOut) *okOut = YES;
     return image;
@@ -353,11 +360,9 @@ static uint64_t shiba_image(ShibaCtx *c, size_t urlOffset, size_t pathOffset,
 static BOOL shiba_screen_size(ShibaCtx *c, double *width, double *height)
 {
     uint64_t screenCls = RCDuoClass(c->signer, "UIScreen");
-    uint64_t screen, bounds, desc, length;
-    char text[160];
-    double values[8];
-    int found = 0;
-    char *p;
+    uint64_t screen, bounds, desc, utf8, p, comma;
+    uint64_t args[3];
+    long wv, hv;
     if (!screenCls || c->failed) return NO;
     screen = shiba_msg(c, screenCls, "mainScreen", 0, 0, 0, 0, 0, NULL);
     if (!screen) return NO;
@@ -366,30 +371,22 @@ static BOOL shiba_screen_size(ShibaCtx *c, double *width, double *height)
     if (!bounds) return NO;
     desc = shiba_msg(c, bounds, "description", 0, 0, 0, 0, 0, NULL);
     if (!desc) return NO;
-    length = shiba_msg(c, desc, "length", 0, 0, 0, 0, 0, NULL);
-    if (c->failed || length == 0 || length > 150) return NO;
-    for (uint64_t i = 0; i < length; i++) {
-        uint64_t ch = shiba_msg(c, desc, "characterAtIndex:", 1, i, 0, 0, 0, NULL);
-        if (c->failed) return NO;
-        ch &= 0xffff;
-        text[i] = (ch >= 0x20 && ch < 0x7f) ? (char)ch : ' ';
-    }
-    text[length] = '\0';
-    p = text;
-    while (found < 8) {
-        char *end = NULL;
-        double v = strtod(p, &end);
-        if (end == p) {
-            if (*p == '\0') break;
-            p++;
-            continue;
-        }
-        values[found++] = v;
-        p = end;
-    }
-    if (found < 4) return NO;
-    *width = values[found - 2];
-    *height = values[found - 1];
+    utf8 = shiba_msg(c, desc, "UTF8String", 0, 0, 0, 0, 0, NULL);
+    if (!utf8) return NO;
+    args[0] = utf8; args[1] = '{'; args[2] = 0;
+    p = shiba_call(c, c->strrchrFn, args, 2, NULL);      /* last '{' */
+    if (c->failed || !p) return NO;
+    args[0] = p + 1; args[1] = 0; args[2] = 10;
+    wv = (long)shiba_call(c, c->strtolFn, args, 3, NULL);
+    if (c->failed) return NO;
+    args[0] = p + 1; args[1] = ','; args[2] = 0;
+    comma = shiba_call(c, c->strchrFn, args, 2, NULL);
+    if (c->failed || !comma) return NO;
+    args[0] = comma + 1; args[1] = 0; args[2] = 10;
+    hv = (long)shiba_call(c, c->strtolFn, args, 3, NULL);
+    if (c->failed) return NO;
+    *width = (double)wv;
+    *height = (double)hv;
     return (*width > 200.0 && *width < 2000.0 &&
             *height > 200.0 && *height < 3000.0);
 }
@@ -476,15 +473,30 @@ static BOOL ShibaPetInstallDuo(
     if (!ctx.setjmpFn) ctx.setjmpFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "_setjmp");
     ctx.difftimeFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "difftime");
     ctx.runLoopFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "CFRunLoopRunInMode");
+    ctx.atofFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "atof");
+    ctx.strrchrFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "strrchr");
+    ctx.strchrFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "strchr");
+    ctx.strtolFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "strtol");
     void *modeSymbol = dlsym(RTLD_DEFAULT, "kCFRunLoopDefaultMode");
     uint64_t localMode = modeSymbol ? *(uint64_t *)modeSymbol : 0;
     if (!ctx.objcMsgSend || !ctx.mallocFn || !ctx.memsetFn || !ctx.setjmpFn ||
-        !ctx.difftimeFn || !ctx.runLoopFn || !localMode) {
+        !ctx.difftimeFn || !ctx.runLoopFn || !ctx.atofFn || !ctx.strrchrFn ||
+        !ctx.strchrFn || !ctx.strtolFn || !localMode) {
         if (error) *error = RCError(201, @"shared-cache call targets unavailable");
         return NO;
     }
     if (!RCDuoTranslateSharedCacheAddress(signer, localMode, NO,
             &ctx.runLoopMode, error, @"kCFRunLoopDefaultMode")) return NO;
+
+    /* The Duo preflight has been holding SpringBoard's main thread; give its
+     * run loop a breath before we start, then keep checking in on a clock. */
+    ctx.lastCheckin = CFAbsoluteTimeGetCurrent();
+    if (!shiba_checkin(&ctx)) {
+        if (error && !*error)
+            *error = RCError(199, @"SpringBoard run-loop check-in before install failed");
+        return NO;
+    }
+    ctx.lastCheckin = CFAbsoluteTimeGetCurrent();
 
     /* ---- classes --------------------------------------------------------- */
     ctx.strCls = RCDuoClass(signer, "NSString");
@@ -513,7 +525,7 @@ static BOOL ShibaPetInstallDuo(
     }
     if (progress) progress(1);
 
-    /* ---- sprite URL + path table ----------------------------------------- */
+    /* ---- sprite URL table ------------------------------------------------ */
     ctx.poolLen = 0;
     {
         size_t n;
@@ -529,24 +541,17 @@ static BOOL ShibaPetInstallDuo(
             snprintf(fname, sizeof(fname), "http://127.0.0.1:%d/pet_%02d.png",
                      gShibaPetSpritePort, i);
             SHIBA_POOL_PUSH(ctx.offPetUrl[i], fname);
-            snprintf(fname, sizeof(fname), "%s/pet_%02d.png", gShibaPetSpriteDir, i);
-            SHIBA_POOL_PUSH(ctx.offPetPath[i], fname);
         }
         for (int t = 0; t < SHIBA_FX_TYPES; t++) {
             for (int f = 0; f < kShibaFx[t].frames; f++) {
                 snprintf(fname, sizeof(fname), "http://127.0.0.1:%d/%s_%02d.png",
                          gShibaPetSpritePort, kShibaFx[t].name, f);
                 SHIBA_POOL_PUSH(ctx.offFxUrl[t][f], fname);
-                snprintf(fname, sizeof(fname), "%s/%s_%02d.png",
-                         gShibaPetSpriteDir, kShibaFx[t].name, f);
-                SHIBA_POOL_PUSH(ctx.offFxPath[t][f], fname);
             }
         }
         snprintf(fname, sizeof(fname), "http://127.0.0.1:%d/blank.png",
                  gShibaPetSpritePort);
         SHIBA_POOL_PUSH(ctx.offBlankUrl, fname);
-        snprintf(fname, sizeof(fname), "%s/blank.png", gShibaPetSpriteDir);
-        SHIBA_POOL_PUSH(ctx.offBlankPath, fname);
 #undef SHIBA_POOL_PUSH
     }
     {
@@ -634,8 +639,10 @@ static BOOL ShibaPetInstallDuo(
     /* remove an older ShibaPet window, if any */
     {
         uint64_t count = shiba_msg(&ctx, wins, "count", 0, 0, 0, 0, 0, NULL);
-        if (count > 32) count = 32;
-        for (uint64_t i = 0; i < count; i++) {
+        uint64_t start;
+        if (count > 64) count = 64;
+        start = count > 4 ? count - 4 : 0;
+        for (uint64_t i = start; i < count; i++) {
             uint64_t w = shiba_msg(&ctx, wins, "objectAtIndex:", 1, i, 0, 0, 0, NULL);
             uint64_t tag = shiba_msg(&ctx, w, "tag", 0, 0, 0, 0, 0, NULL);
             if ((tag & 0xffffffffULL) == SHIBA_WINDOW_TAG) {
@@ -655,7 +662,7 @@ static BOOL ShibaPetInstallDuo(
     }
     shiba_msg(&ctx, win, "retain", 0, 0, 0, 0, 0, NULL);
     shiba_msg(&ctx, win, "setTag:", 1, SHIBA_WINDOW_TAG, 0, 0, 0, NULL);
-    shiba_d0(&ctx, 1000000.0); /* above icons; the window is only 160 pt wide */
+    shiba_d0_literal(&ctx, "1000000"); /* above icons; the window is only 160 pt wide */
     shiba_msg(&ctx, win, "setWindowLevel:", 0, 0, 0, 0, 0, NULL);
     r = shiba_keep(&ctx, shiba_msg(&ctx, ctx.colorCls, "clearColor", 0, 0, 0, 0, 0, NULL));
     shiba_msg(&ctx, win, "setBackgroundColor:", 1, r, 0, 0, 0, NULL);
@@ -683,17 +690,17 @@ static BOOL ShibaPetInstallDuo(
     }
 
     /* ---- images ---------------------------------------------------------- */
-    blankImage = shiba_image(&ctx, ctx.offBlankUrl, ctx.offBlankPath, &imgOK);
+    blankImage = shiba_image(&ctx, ctx.offBlankUrl, &imgOK);
     if (imgOK && blankImage) shiba_keep(&ctx, blankImage);
     if (!imgOK || !blankImage) {
         if (error && !*error) *error = RCError(206,
-            @"SpringBoard could not load the sprite files (localhost sprite server and bundle path both failed)");
+            @"SpringBoard could not load the sprite files from the app 127.0.0.1 sprite server");
         goto failed;
     }
 
     petArray = shiba_keep(&ctx, shiba_msg(&ctx, ctx.arrCls, "array", 0, 0, 0, 0, 0, NULL));
     for (int i = 0; i < SHIBA_PET_FRAMES; i++) {
-        uint64_t img = shiba_image(&ctx, ctx.offPetUrl[i], ctx.offPetPath[i], &imgOK);
+        uint64_t img = shiba_image(&ctx, ctx.offPetUrl[i], &imgOK);
         if (!imgOK || !img) {
             snprintf(errText, sizeof(errText), "sprite frame pet_%02d.png unreadable", i);
             if (error && !*error) *error = RCError(207, [NSString stringWithUTF8String:errText]);
@@ -713,9 +720,9 @@ static BOOL ShibaPetInstallDuo(
     shiba_msg(&ctx, mainView, "startAnimating", 0, 0, 0, 0, 0, NULL);
 
     for (int t = 0; t < SHIBA_FX_TYPES; t++) {
-        uint64_t array = shiba_keep(&ctx, shiba_msg(&ctx, ctx.arrCls, "array", 0, 0, 0, 0, 0, NULL));
+        uint64_t array = shiba_msg(&ctx, ctx.arrCls, "array", 0, 0, 0, 0, 0, NULL);
         for (int f = 0; f < kShibaFx[t].frames; f++) {
-            uint64_t img = shiba_image(&ctx, ctx.offFxUrl[t][f], ctx.offFxPath[t][f], &imgOK);
+            uint64_t img = shiba_image(&ctx, ctx.offFxUrl[t][f], &imgOK);
             if (!imgOK || !img) {
                 snprintf(errText, sizeof(errText), "sprite frame %s_%02d.png unreadable",
                          kShibaFx[t].name, f);
@@ -727,7 +734,6 @@ static BOOL ShibaPetInstallDuo(
         fxView[t] = shiba_alloc(&ctx, ctx.imgViewCls);
         fxView[t] = shiba_msg(&ctx, fxView[t], "initWithImage:", 1, blankImage, 0, 0, 0, NULL);
         if (!fxView[t]) goto failed;
-        shiba_keep(&ctx, fxView[t]);
         if (!shiba_inv_run(&ctx, frameInv, fxView[t])) goto failed;
         shiba_msg(&ctx, fxView[t], "setAnimationImages:", 1, array, 0, 0, 0, NULL);
         if (!shiba_set_double(&ctx, fxView[t], "setAnimationDuration:",
@@ -752,7 +758,7 @@ static BOOL ShibaPetInstallDuo(
         recLong = shiba_alloc(&ctx, ctx.longCls);
         recLong = shiba_msg(&ctx, recLong, "initWithTarget:action:", 2,
                             fxView[2], startSel, 0, 0, NULL);
-        shiba_d0(&ctx, 0.45);
+        shiba_d0_literal(&ctx, "0.45");
         shiba_msg(&ctx, recLong, "setMinimumPressDuration:", 0, 0, 0, 0, 0, NULL);
         recUp = shiba_alloc(&ctx, ctx.swipeCls);
         recUp = shiba_msg(&ctx, recUp, "initWithTarget:action:", 2,
@@ -772,10 +778,6 @@ static BOOL ShibaPetInstallDuo(
         shiba_msg(&ctx, recTwo, "setNumberOfTouchesRequired:", 1, 2, 0, 0, 0, NULL);
         if (ctx.failed || !recSingle || !recDouble || !recLong || !recUp ||
             !recLeft || !recRight || !recTwo) goto failed;
-        shiba_keep(&ctx, recSingle); shiba_keep(&ctx, recDouble);
-        shiba_keep(&ctx, recLong); shiba_keep(&ctx, recUp);
-        shiba_keep(&ctx, recLeft); shiba_keep(&ctx, recRight);
-        shiba_keep(&ctx, recTwo);
         shiba_msg(&ctx, recSingle, "requireGestureRecognizerToFail:", 1,
                   recDouble, 0, 0, 0, NULL);
         {
@@ -791,7 +793,6 @@ static BOOL ShibaPetInstallDuo(
         pointValue[i] = shiba_msg(&ctx, ctx.valCls, "valueWithBytes:objCType:", 2,
                                   ctx.pointAddr[i], ctx.pool + ctx.offCGPoint, 0, 0, NULL);
         if (!pointValue[i]) goto failed;
-        shiba_keep(&ctx, pointValue[i]);
     }
     valuesArray = shiba_keep(&ctx, shiba_msg(&ctx, ctx.arrCls, "array", 0, 0, 0, 0, 0, NULL));
     for (int i = 0; i < SHIBA_SPOTS; i++) {

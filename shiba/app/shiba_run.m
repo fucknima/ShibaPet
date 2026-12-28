@@ -306,21 +306,41 @@ void ShibaPetRun(void (^phase)(ShibaPhase))
         }
         (void)ShibaRequireKernelcache();
 
-        report(ShibaPhaseKaslr);
-        int status = krw_init(^(NSString *line) {
-            ShibaLog(line);
-            if ([line containsString:@"KASLR RESOLVED"] ||
-                [line containsString:@"KASLR CACHE HIT"]) {
-                report(ShibaPhaseExploit);
+        /* KASLR slide recovery is a voting procedure over freed kernel-stack
+         * pages; on some boots the leading slide stalls below the publish
+         * threshold (12 distinct addresses, 2x the runner-up).  A failed
+         * krw_init leaves a context that krw_deinit (or the next krw_init)
+         * cleans up, so give the disclosure another full round in the same
+         * boot before giving up. */
+        BOOL krwReady = NO;
+        const int kAttempts = 3;
+        for (int attempt = 1; attempt <= kAttempts && !krwReady; attempt++) {
+            report(ShibaPhaseKaslr);
+            int status = krw_init(^(NSString *line) {
+                ShibaLog(line);
+                if ([line containsString:@"KASLR RESOLVED"] ||
+                    [line containsString:@"KASLR CACHE HIT"]) {
+                    report(ShibaPhaseExploit);
+                }
+            });
+            if (status == KRWStatusOK) {
+                krwReady = YES;
+                break;
             }
-        });
-        if (status != KRWStatusOK) {
-            ShibaLog([NSString stringWithFormat:@"krw_init 失败: %@", krw_last_error()]);
+            ShibaLog([NSString stringWithFormat:@"krw_init 第 %d/%d 次失败: %@",
+                attempt, kAttempts, krw_last_error()]);
             int cleanup = krw_deinit();
             if (cleanup != KRWStatusOK) {
-                ShibaLog([NSString stringWithFormat:@"初始化失败后的清理也失败: %@",
+                ShibaLog([NSString stringWithFormat:@"清理失败，不再重试: %@",
                     krw_last_error()]);
+                break;
             }
+            if (attempt < kAttempts) {
+                ShibaLog(@"1 秒后重试 KASLR 披露");
+                [NSThread sleepForTimeInterval:1.0];
+            }
+        }
+        if (!krwReady) {
             report(ShibaPhaseFailed);
             return;
         }

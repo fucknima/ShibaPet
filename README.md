@@ -105,6 +105,7 @@ Terminus 的 Duo RemoteCall 能在 SpringBoard 主线程上发 `objc_msgSend` / 
 * **只动自己**：安装前按 tag 找到旧柴犬窗口并隐藏/移除，不触碰其它窗口；
 * **krw 清理**：沿用 Terminus 的 `krw_deinit`；Duo worker 被隔离（quarantined）时跳过
   内核清理并明确提示重启；
+* **KASLR 阶段自动重试**：Terminus 的 slide 投票偶尔会卡在阈值以下（12 票且 2× 第二名；某些启动只拿到 10 票 / 1 个 chain page，而正常启动 2 秒就有 512 chain / 90 票）。`krw_init` 失败并清理后会**在同一启动内再给披露最多 2 次机会**（共 3 次，每次最多 60 秒），不用立刻重启。
 * **run-loop 让路**：安装开始先做一次 `CFRunLoopRunInMode` 让路，之后按**墙钟每 2.5 秒**（或每 96 条远程调用）插 1 秒 `CFRunLoopRunInMode`（`RCDuoRemotePhasePause`），
   避免把 SpringBoard 主线程顶到 watchdog（watchdog 是时间问题，不能按调用条数固定节流）；不使用 24A446 上被禁用的 12 秒 nested
   final-commit 循环；

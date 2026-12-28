@@ -5,7 +5,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// UI phases reported to SwiftUI. Keep in sync with shiba_view.swift.
 typedef NS_ENUM(NSInteger, ShibaPhase) {
     ShibaPhaseIdle = 0,
-    ShibaPhaseKASLR = 1,
+    ShibaPhaseKaslr = 1,
     ShibaPhaseExploit = 2,
     ShibaPhaseFindSpringBoard = 3,
     ShibaPhaseRemoteCall1 = 4, /* dressing the pet (1/3) */

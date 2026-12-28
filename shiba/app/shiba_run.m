@@ -205,7 +205,7 @@ void ShibaPetRun(void (^phase)(ShibaPhase))
         gShibaPetSpriteDir = gShibaSpriteDirCopy;
         (void)ShibaRequireKernelcache();
 
-        report(ShibaPhaseKASLR);
+        report(ShibaPhaseKaslr);
         int status = krw_init(^(NSString *line) {
             ShibaLog(line);
             if ([line containsString:@"KASLR RESOLVED"] ||

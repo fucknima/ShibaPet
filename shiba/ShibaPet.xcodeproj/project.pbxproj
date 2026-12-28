@@ -28,7 +28,7 @@
 		A10000000000000000000023 /* shiba_app.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000038 /* shiba_app.swift */; };
 		A10000000000000000000024 /* shiba_view.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000039 /* shiba_view.swift */; };
 		A10000000000000000000025 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000003A /* Assets.xcassets */; };
-		B10000000000000000000001 /* shibapet in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000001 /* shibapet */; };
+		B10000000000000000000001 /* shiba-sprites in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000001 /* shiba-sprites */; };
 		B10000000000000000000002 /* kernelcache.iPhone19,2-24A446 in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000002 /* kernelcache.iPhone19,2-24A446 */; };
 		B10000000000000000000003 /* kernelcache manifest in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000003 /* kernelcache.iPhone19,2-24A446.manifest.json */; };
 		A10000000000000000000027 /* duo_milestone.m in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000003D /* duo_milestone.m */; };
@@ -82,7 +82,7 @@
 		A20000000000000000000038 /* shiba_app.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = shiba_app.swift; sourceTree = "<group>"; };
 		A20000000000000000000039 /* shiba_view.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = shiba_view.swift; sourceTree = "<group>"; };
 		A2000000000000000000003A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		B20000000000000000000001 /* shibapet */ = {isa = PBXFileReference; lastKnownFileType = folder; path = shibapet; sourceTree = "<group>"; };
+		B20000000000000000000001 /* shiba-sprites */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "shiba-sprites"; sourceTree = "<group>"; };
 		B20000000000000000000002 /* kernelcache.iPhone19,2-24A446 */ = {isa = PBXFileReference; lastKnownFileType = file; path = "kernelcache.iPhone19,2-24A446"; sourceTree = "<group>"; };
 		B20000000000000000000003 /* kernelcache.iPhone19,2-24A446.manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "kernelcache.iPhone19,2-24A446.manifest.json"; sourceTree = "<group>"; };
 		B20000000000000000000004 /* shiba_pet_install.inc */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.inc; path = shiba_pet_install.inc; sourceTree = "<group>"; };
@@ -246,7 +246,7 @@
 		B40000000000000000000001 /* shiba resources */ = {
 			isa = PBXGroup;
 			children = (
-				B20000000000000000000001 /* shibapet */,
+				B20000000000000000000001 /* shiba-sprites */,
 				B20000000000000000000002 /* kernelcache.iPhone19,2-24A446 */,
 				B20000000000000000000003 /* kernelcache.iPhone19,2-24A446.manifest.json */,
 			);
@@ -348,7 +348,7 @@
 				A1000000000000000000001D /* zero_h12_template.hwx in Resources */,
 				A1000000000000000000000D /* zero_h18_template.hwx in Resources */,
 				A10000000000000000000025 /* Assets.xcassets in Resources */,
-				B10000000000000000000001 /* shibapet in Resources */,
+				B10000000000000000000001 /* shiba-sprites in Resources */,
 				B10000000000000000000002 /* kernelcache.iPhone19,2-24A446 in Resources */,
 				B10000000000000000000003 /* kernelcache manifest in Resources */,
 			);

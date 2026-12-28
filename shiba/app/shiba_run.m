@@ -59,11 +59,11 @@ NSString *ShibaPetStagedSpriteDirectory(void)
 static NSString *ShibaStageSprites(NSError **errorOut)
 {
     NSFileManager *fm = NSFileManager.defaultManager;
-    NSString *source = [NSBundle.mainBundle pathForResource:@"shibapet" ofType:nil];
+    NSString *source = [NSBundle.mainBundle pathForResource:@"shiba-sprites" ofType:nil];
     if (source.length == 0) {
         if (errorOut) {
             *errorOut = [NSError errorWithDomain:@"ShibaPet" code:1 userInfo:@{
-                NSLocalizedDescriptionKey: @"应用包内缺少 shibapet 精灵目录",
+                NSLocalizedDescriptionKey: @"应用包内缺少 shiba-sprites 精灵目录",
             }];
         }
         return nil;
@@ -79,7 +79,7 @@ static NSString *ShibaStageSprites(NSError **errorOut)
     if (pngs.count == 0) {
         if (errorOut) {
             *errorOut = [NSError errorWithDomain:@"ShibaPet" code:2 userInfo:@{
-                NSLocalizedDescriptionKey: @"shibapet 精灵目录为空",
+                NSLocalizedDescriptionKey: @"shiba-sprites 精灵目录为空",
             }];
         }
         return nil;

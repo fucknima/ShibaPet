@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
-SPR = os.path.join(ROOT, "resources", "shibapet")
+SPR = os.path.join(ROOT, "resources", "shiba-sprites")
 DOCS = os.path.join(ROOT, "docs")
 os.makedirs(DOCS, exist_ok=True)
 

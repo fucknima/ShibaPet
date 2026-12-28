@@ -27,7 +27,7 @@ def check(cond, msg):
 
 
 def main():
-    sprites = os.path.join(SHIBA, "resources", "shibapet")
+    sprites = os.path.join(SHIBA, "resources", "shiba-sprites")
     names = {"blank.png"}
     names.update(f"pet_{i:02d}.png" for i in range(8))
     names.update(f"fx_pet_{i:02d}.png" for i in range(12))
@@ -63,7 +63,7 @@ def main():
     for token in [
         "shiba_run.m", "shiba_run.h", "shiba_target.m", "shiba_target.h",
         "shiba_app.swift", "shiba_view.swift", "shiba_pet_install.inc",
-        "shibapet", "kernelcache.iPhone19,2-24A446",
+        "shiba-sprites", "kernelcache.iPhone19,2-24A446",
         "com.revealer.shibapet", "ShibaPet.app",
     ]:
         check(token in pbx, f"pbxproj references {token}")

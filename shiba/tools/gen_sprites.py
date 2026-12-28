@@ -12,7 +12,7 @@ import sys
 import cairosvg
 
 W = H = 320
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "resources", "shibapet")
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "resources", "shiba-sprites")
 OUT = os.path.normpath(OUT)
 
 # ---------------------------------------------------------------- palette ----

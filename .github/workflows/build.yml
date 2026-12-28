@@ -54,8 +54,8 @@ jobs:
           test -d "$APP"
           test -x "$APP/ShibaPet"
           test -f "$APP/kernelcache.iPhone19,2-24A446"
-          test -f "$APP/shibapet/pet_00.png"
-          test -f "$APP/shibapet/fx_bark_00.png"
+          test -f "$APP/shiba-sprites/pet_00.png"
+          test -f "$APP/shiba-sprites/fx_bark_00.png"
           plutil -lint "$APP/Info.plist"
           echo "APP=$APP" >> "$GITHUB_ENV"
 

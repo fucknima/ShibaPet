@@ -227,7 +227,7 @@ struct ShibaPetView: View {
         for index in 0..<8 {
             let name = String(format: "pet_%02d", index)
             if let path = Bundle.main.path(forResource: name, ofType: "png",
-                                           inDirectory: "shibapet"),
+                                           inDirectory: "shiba-sprites"),
                let image = UIImage(contentsOfFile: path) {
                 images.append(image)
             }

@@ -170,7 +170,7 @@ ShibaPet/
     │       ├── shiba_pet_install.inc            # ★ SpringBoard 宠物安装器（全部 RemoteCall）
     │       └── duo_milestone.m                  # RCDuoRunOverlay 改为调用安装器
     ├── resources/
-    │   ├── shibapet/                            # 77 个精灵 PNG（8 小跑 + 7 组特效 + blank）
+    │   ├── shiba-sprites/                        # 77 个精灵 PNG（8 小跑 + 7 组特效 + blank）
     │   ├── kernelcache.iPhone19,2-24A446        # 打包好的 kernelcache
     │   └── kernelcache.iPhone19,2-24A446.manifest.json
     ├── tools/

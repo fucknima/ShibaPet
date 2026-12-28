@@ -44,7 +44,7 @@
 #define SHIBA_SYNC_EVENTS       72      /* ~4.3 minutes of hit-box sync   */
 #define SHIBA_SYNC_LEAD_SECONDS 0.30
 #define SHIBA_CHECKIN_EVERY     64
-#define SHIBA_POOL_MAX          6144
+#define SHIBA_POOL_MAX          16384
 #define SHIBA_SCRATCH_BLOCK     0x50    /* setjmp spill writes 80 bytes    */
 #define SHIBA_FX_TYPES          7
 #define SHIBA_PET_FRAMES        8
@@ -67,6 +67,7 @@ static const struct {
 
 /* Provided by shiba_run.m before krw_duo_remote_call(). */
 extern const char *gShibaPetSpriteDir;
+extern int gShibaPetSpritePort;
 
 typedef struct {
     RCDuoPACSigner *signer;
@@ -101,6 +102,7 @@ typedef struct {
     uint64_t swipeCls;
     uint64_t kfCls;
     uint64_t txCls;
+    uint64_t urlCls;
 
     uint64_t pool;
     size_t poolLen;
@@ -115,9 +117,12 @@ typedef struct {
     uint64_t doubleScratch;
     uint64_t floatScratch;
 
-    size_t offPet[SHIBA_PET_FRAMES];
-    size_t offFx[SHIBA_FX_TYPES][SHIBA_MAX_FX_FRAMES];
-    size_t offBlank;
+    size_t offPetUrl[SHIBA_PET_FRAMES];
+    size_t offPetPath[SHIBA_PET_FRAMES];
+    size_t offFxUrl[SHIBA_FX_TYPES][SHIBA_MAX_FX_FRAMES];
+    size_t offFxPath[SHIBA_FX_TYPES][SHIBA_MAX_FX_FRAMES];
+    size_t offBlankUrl;
+    size_t offBlankPath;
     size_t offPosition;
     size_t offCGPoint;
     size_t offRoamKey;
@@ -311,15 +316,31 @@ static BOOL shiba_set_float(ShibaCtx *c, uint64_t obj, const char *sel,
     return shiba_inv_run(c, inv, obj);
 }
 
-/* Loads one 3x sprite PNG as a UIImage whose point size is 160x160. */
-static uint64_t shiba_image(ShibaCtx *c, size_t poolOffset, BOOL *okOut)
+/* Loads one 3x sprite PNG as a UIImage whose point size is 160x160.
+ * Primary transport: the sprite HTTP server the app runs on 127.0.0.1 (the
+ * file-system sandbox keeps SpringBoard away from the app container).
+ * Fallback: the bundle path, in case SpringBoard may read it. */
+static uint64_t shiba_image(ShibaCtx *c, size_t urlOffset, size_t pathOffset,
+                            BOOL *okOut)
 {
     BOOL ok = NO;
-    uint64_t path = shiba_nsstring(c, poolOffset);
     uint64_t data = 0, image = 0;
-    if (!path) { if (okOut) *okOut = NO; return 0; }
-    data = shiba_msg(c, c->dataCls, "dataWithContentsOfFile:", 1, path, 0, 0, 0, &ok);
-    if (!ok || !data) { if (okOut) *okOut = NO; return 0; }
+    uint64_t string = shiba_nsstring(c, urlOffset);
+    if (!string) { if (okOut) *okOut = NO; return 0; }
+    uint64_t url = shiba_msg(c, c->urlCls, "URLWithString:", 1, string, 0, 0, 0, &ok);
+    if (ok && url) {
+        data = shiba_msg(c, c->dataCls, "dataWithContentsOfURL:", 1, url, 0, 0, 0, &ok);
+        if (!ok) data = 0;
+    }
+    if (!data) {
+        uint64_t path = shiba_nsstring(c, pathOffset);
+        if (path) {
+            data = shiba_msg(c, c->dataCls, "dataWithContentsOfFile:", 1, path, 0, 0, 0, &ok);
+            if (!ok) data = 0;
+        }
+    }
+    if (!data) { if (okOut) *okOut = NO; return 0; }
+    shiba_keep(c, data);
     shiba_d0(c, 3.0); /* 480 px art in a 160 pt view */
     image = shiba_msg(c, c->imgCls, "imageWithData:scale:", 1, data, 0, 0, 0, &ok);
     if (!ok || !image) { if (okOut) *okOut = NO; return 0; }
@@ -481,44 +502,52 @@ static BOOL ShibaPetInstallDuo(
     ctx.swipeCls = RCDuoClass(signer, "UISwipeGestureRecognizer");
     ctx.kfCls = RCDuoClass(signer, "CAKeyframeAnimation");
     ctx.txCls = RCDuoClass(signer, "CATransaction");
+    ctx.urlCls = RCDuoClass(signer, "NSURL");
     appCls = RCDuoClass(signer, "UIApplication");
     if (!ctx.strCls || !ctx.dataCls || !ctx.imgCls || !ctx.invCls ||
         !ctx.arrCls || !ctx.valCls || !ctx.objCls || !ctx.winCls ||
         !ctx.imgViewCls || !ctx.colorCls || !ctx.tapCls || !ctx.longCls ||
-        !ctx.swipeCls || !ctx.kfCls || !appCls) {
+        !ctx.swipeCls || !ctx.kfCls || !ctx.urlCls || !appCls) {
         if (error) *error = RCError(202, @"UIKit/Foundation class resolution failed");
         return NO;
     }
     if (progress) progress(1);
 
-    /* ---- sprite path table ---------------------------------------------- */
+    /* ---- sprite URL + path table ----------------------------------------- */
     ctx.poolLen = 0;
-    for (int i = 0; i < SHIBA_PET_FRAMES; i++) {
-        snprintf(fname, sizeof(fname), "%s/pet_%02d.png", gShibaPetSpriteDir, i);
-        ctx.offPet[i] = ctx.poolLen;
-        size_t n = strlen(fname) + 1;
-        if (ctx.poolLen + n > SHIBA_POOL_MAX) goto pool_overflow;
-        memcpy(ctx.localPool + ctx.poolLen, fname, n);
-        ctx.poolLen += n;
-    }
-    for (int t = 0; t < SHIBA_FX_TYPES; t++) {
-        for (int f = 0; f < kShibaFx[t].frames; f++) {
-            snprintf(fname, sizeof(fname), "%s/%s_%02d.png",
-                     gShibaPetSpriteDir, kShibaFx[t].name, f);
-            ctx.offFx[t][f] = ctx.poolLen;
-            size_t n = strlen(fname) + 1;
-            if (ctx.poolLen + n > SHIBA_POOL_MAX) goto pool_overflow;
-            memcpy(ctx.localPool + ctx.poolLen, fname, n);
-            ctx.poolLen += n;
-        }
-    }
-    snprintf(fname, sizeof(fname), "%s/blank.png", gShibaPetSpriteDir);
-    ctx.offBlank = ctx.poolLen;
     {
-        size_t n = strlen(fname) + 1;
-        if (ctx.poolLen + n > SHIBA_POOL_MAX) goto pool_overflow;
-        memcpy(ctx.localPool + ctx.poolLen, fname, n);
-        ctx.poolLen += n;
+        size_t n;
+#define SHIBA_POOL_PUSH(offsetVar, text) \
+        do { \
+            n = strlen(text) + 1; \
+            if (ctx.poolLen + n > SHIBA_POOL_MAX) goto pool_overflow; \
+            (offsetVar) = ctx.poolLen; \
+            memcpy(ctx.localPool + ctx.poolLen, (text), n); \
+            ctx.poolLen += n; \
+        } while (0)
+        for (int i = 0; i < SHIBA_PET_FRAMES; i++) {
+            snprintf(fname, sizeof(fname), "http://127.0.0.1:%d/pet_%02d.png",
+                     gShibaPetSpritePort, i);
+            SHIBA_POOL_PUSH(ctx.offPetUrl[i], fname);
+            snprintf(fname, sizeof(fname), "%s/pet_%02d.png", gShibaPetSpriteDir, i);
+            SHIBA_POOL_PUSH(ctx.offPetPath[i], fname);
+        }
+        for (int t = 0; t < SHIBA_FX_TYPES; t++) {
+            for (int f = 0; f < kShibaFx[t].frames; f++) {
+                snprintf(fname, sizeof(fname), "http://127.0.0.1:%d/%s_%02d.png",
+                         gShibaPetSpritePort, kShibaFx[t].name, f);
+                SHIBA_POOL_PUSH(ctx.offFxUrl[t][f], fname);
+                snprintf(fname, sizeof(fname), "%s/%s_%02d.png",
+                         gShibaPetSpriteDir, kShibaFx[t].name, f);
+                SHIBA_POOL_PUSH(ctx.offFxPath[t][f], fname);
+            }
+        }
+        snprintf(fname, sizeof(fname), "http://127.0.0.1:%d/blank.png",
+                 gShibaPetSpritePort);
+        SHIBA_POOL_PUSH(ctx.offBlankUrl, fname);
+        snprintf(fname, sizeof(fname), "%s/blank.png", gShibaPetSpriteDir);
+        SHIBA_POOL_PUSH(ctx.offBlankPath, fname);
+#undef SHIBA_POOL_PUSH
     }
     {
         struct { const char *text; size_t *off; } extra[] = {
@@ -654,17 +683,17 @@ static BOOL ShibaPetInstallDuo(
     }
 
     /* ---- images ---------------------------------------------------------- */
-    blankImage = shiba_image(&ctx, ctx.offBlank, &imgOK);
+    blankImage = shiba_image(&ctx, ctx.offBlankUrl, ctx.offBlankPath, &imgOK);
     if (imgOK && blankImage) shiba_keep(&ctx, blankImage);
     if (!imgOK || !blankImage) {
         if (error && !*error) *error = RCError(206,
-            @"SpringBoard could not read the sprite files (is /private/var/tmp/shibapet readable?)");
+            @"SpringBoard could not load the sprite files (localhost sprite server and bundle path both failed)");
         goto failed;
     }
 
     petArray = shiba_keep(&ctx, shiba_msg(&ctx, ctx.arrCls, "array", 0, 0, 0, 0, 0, NULL));
     for (int i = 0; i < SHIBA_PET_FRAMES; i++) {
-        uint64_t img = shiba_image(&ctx, ctx.offPet[i], &imgOK);
+        uint64_t img = shiba_image(&ctx, ctx.offPetUrl[i], ctx.offPetPath[i], &imgOK);
         if (!imgOK || !img) {
             snprintf(errText, sizeof(errText), "sprite frame pet_%02d.png unreadable", i);
             if (error && !*error) *error = RCError(207, [NSString stringWithUTF8String:errText]);
@@ -686,7 +715,7 @@ static BOOL ShibaPetInstallDuo(
     for (int t = 0; t < SHIBA_FX_TYPES; t++) {
         uint64_t array = shiba_keep(&ctx, shiba_msg(&ctx, ctx.arrCls, "array", 0, 0, 0, 0, 0, NULL));
         for (int f = 0; f < kShibaFx[t].frames; f++) {
-            uint64_t img = shiba_image(&ctx, ctx.offFx[t][f], &imgOK);
+            uint64_t img = shiba_image(&ctx, ctx.offFxUrl[t][f], ctx.offFxPath[t][f], &imgOK);
             if (!imgOK || !img) {
                 snprintf(errText, sizeof(errText), "sprite frame %s_%02d.png unreadable",
                          kShibaFx[t].name, f);

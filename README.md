@@ -89,7 +89,7 @@ Terminus 的 Duo RemoteCall 能在 SpringBoard 主线程上发 `objc_msgSend` / 
 | 零件 | 做法 | RemoteCall 细节 |
 | --- | --- | --- |
 | 宠物窗口 | `UIWindow initWithWindowScene:`，160×160 pt，`windowLevel` 1000000，透明、`userInteractionEnabled=YES`，`tag='SHIB'` | 只有巴掌大，窗口之外的主屏幕照常点击 |
-| 贴图 | 每帧 480 px PNG 用 `UIImage imageWithData:scale:`（scale 3.0，`difftime` 把 3.0 留在 d0）读入；帧放进 `NSMutableArray` 再 `setAnimationImages:` | 精灵先复制到 `/private/var/tmp/shibapet`，SpringBoard 的沙盒能读到 |
+| 贴图 | 每帧 480 px PNG 用 `UIImage imageWithData:scale:`（scale 3.0，`difftime` 把 3.0 留在 d0）读入；帧放进 `NSMutableArray` 再 `setAnimationImages:` | App 内起一个 `127.0.0.1` 临时 HTTP 服务（`shiba_run.m` 的 sprite server），SpringBoard 用 `[NSData dataWithContentsOfURL:]` 逐帧取（IP 直连免 ATS）；取不到再退回 bundle 路径 `dataWithContentsOfFile:`。不依赖共享可写目录（`/private/var/tmp` 在 iOS 27 上 App 沙盒不可写） |
 | 小跑循环 | `UIImageView startAnimating`，`animationDuration=0.9` | 心跳式循环 |
 | 互动 | 7 个 UIKit 手势识别器，`initWithTarget:action:` 的 action 直接指向各特效 `UIImageView` 的 **0 参数** `-startAnimating`；arm64 的 target-action 会多传一个 sender 寄存器，0 参方法正好忽略它 | 单击 / 双击 / 长按 / 上滑 / 左滑 / 右滑 / 双指轻点；`requireGestureRecognizerToFail:` 处理单击与双击竞争 |
 | 特效一次性 | 每个特效图层的 `animationRepeatCount=1`，帧序列以**全透明帧**结尾 | 播完自动隐形，下次 `startAnimating` 重新从第 0 帧开始 |

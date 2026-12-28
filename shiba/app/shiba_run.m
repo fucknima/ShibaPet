@@ -4,13 +4,27 @@
 #import "remotecall/duo_milestone.h"
 #import "remotecall/duo_worker_io.h"
 
+#import <arpa/inet.h>
+#import <errno.h>
+#import <netinet/in.h>
 #import <string.h>
+#import <sys/socket.h>
+#import <sys/time.h>
+#import <unistd.h>
 
-/* Read by duo_milestone.m / shiba_pet_install.inc inside the RemoteCall. */
+/* Read by duo_milestone.m / shiba_pet_install.inc inside the RemoteCall.
+ * gShibaPetSpriteDir is the bundle folder holding the 77 sprite PNGs;
+ * gShibaPetSpritePort is the 127.0.0.1 HTTP server the app runs over them.
+ * SpringBoard cannot read the app container, so the installer fetches each
+ * frame with -[NSData dataWithContentsOfURL:] from that loopback server
+ * (bundle path stays as a fallback). */
 const char *gShibaPetSpriteDir = NULL;
+int gShibaPetSpritePort = 0;
 
 static char *gShibaSpriteDirCopy = NULL;
 static NSString *gStagedSpriteDir = nil;
+static NSString *gShibaSpriteRoot = nil;
+static int gShibaSpriteListenFD = -1;
 
 static NSString *ShibaLogPath(void)
 {
@@ -53,10 +67,112 @@ NSString *ShibaPetStagedSpriteDirectory(void)
     return gStagedSpriteDir;
 }
 
-/* Copies the bundled "shibapet" sprite folder into /private/var/tmp/shibapet
- * so SpringBoard's own sandbox can read the frames.  If the world-writable
- * temp path is unavailable the bundle folder itself is used as a fallback. */
-static NSString *ShibaStageSprites(NSError **errorOut)
+/* ------------------------------------------------------------ sprite HTTP -- */
+
+static void ShibaSpriteSendAll(int fd, const void *bytes, size_t total)
+{
+    const uint8_t *p = bytes;
+    size_t done = 0;
+    while (done < total) {
+        ssize_t n = send(fd, p + done, total - done, 0);
+        if (n <= 0) break;
+        done += (size_t)n;
+    }
+}
+
+static void ShibaSpriteServerLoop(void)
+{
+    for (;;) {
+        int fd = accept(gShibaSpriteListenFD, NULL, NULL);
+        if (fd < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        int one = 1;
+        struct timeval tv = {.tv_sec = 3, .tv_usec = 0};
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+        char req[1024];
+        ssize_t n = recv(fd, req, sizeof(req) - 1, 0);
+        if (n <= 0) {
+            close(fd);
+            continue;
+        }
+        req[n] = '\0';
+        char name[160] = {0};
+        if (sscanf(req, "GET /%159s HTTP/", name) != 1) {
+            close(fd);
+            continue;
+        }
+        char *query = strchr(name, '?');
+        if (query) *query = '\0';
+        if (name[0] == '\0' || strchr(name, '/') || strstr(name, "..")) {
+            const char *notFound =
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            ShibaSpriteSendAll(fd, notFound, strlen(notFound));
+            close(fd);
+            continue;
+        }
+        NSString *file = [gShibaSpriteRoot
+            stringByAppendingPathComponent:[NSString stringWithUTF8String:name]];
+        NSData *data = [NSData dataWithContentsOfFile:file];
+        if (data.length == 0) {
+            const char *notFound =
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            ShibaSpriteSendAll(fd, notFound, strlen(notFound));
+            close(fd);
+            continue;
+        }
+        char header[256];
+        int hlen = snprintf(header, sizeof(header),
+            "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: %lu\r\n"
+            "Connection: close\r\nCache-Control: no-store\r\n\r\n",
+            (unsigned long)data.length);
+        ShibaSpriteSendAll(fd, header, (size_t)hlen);
+        ShibaSpriteSendAll(fd, data.bytes, data.length);
+        close(fd);
+    }
+}
+
+static BOOL ShibaSpriteServerStart(NSString *root)
+{
+    gShibaSpriteRoot = [root copy];
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        ShibaLog([NSString stringWithFormat:@"sprite server socket errno=%d", errno]);
+        return NO;
+    }
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_len = sizeof(addr);
+    addr.sin_family = AF_INET;
+    addr.sin_port = 0;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0 ||
+        listen(fd, 16) < 0) {
+        ShibaLog([NSString stringWithFormat:@"sprite server bind/listen errno=%d", errno]);
+        close(fd);
+        return NO;
+    }
+    socklen_t alen = sizeof(addr);
+    if (getsockname(fd, (struct sockaddr *)&addr, &alen) != 0) {
+        close(fd);
+        return NO;
+    }
+    gShibaSpriteListenFD = fd;
+    gShibaPetSpritePort = (int)ntohs(addr.sin_port);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        ShibaSpriteServerLoop();
+    });
+    return YES;
+}
+
+/* Finds the bundled sprite folder and verifies its 77 PNGs. */
+static NSString *ShibaFindSpriteRoot(NSError **errorOut)
 {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSString *source = [NSBundle.mainBundle pathForResource:@"shiba-sprites" ofType:nil];
@@ -68,48 +184,23 @@ static NSString *ShibaStageSprites(NSError **errorOut)
         }
         return nil;
     }
-
     NSArray<NSString *> *names = [fm contentsOfDirectoryAtPath:source error:nil];
-    NSMutableArray<NSString *> *pngs = [NSMutableArray array];
+    NSUInteger pngs = 0;
     for (NSString *name in names) {
-        if ([name.pathExtension.lowercaseString isEqualToString:@"png"]) {
-            [pngs addObject:name];
-        }
+        if ([name.pathExtension.lowercaseString isEqualToString:@"png"]) pngs++;
     }
-    if (pngs.count == 0) {
+    if (pngs < 77) {
         if (errorOut) {
             *errorOut = [NSError errorWithDomain:@"ShibaPet" code:2 userInfo:@{
-                NSLocalizedDescriptionKey: @"shiba-sprites 精灵目录为空",
+                NSLocalizedDescriptionKey:
+                    [NSString stringWithFormat:@"shiba-sprites 只有 %lu 张 PNG（应为 77）",
+                        (unsigned long)pngs],
             }];
         }
         return nil;
     }
-
-    NSString *staged = @"/private/var/tmp/shibapet";
-    [fm removeItemAtPath:staged error:nil];
-    BOOL copied = [fm createDirectoryAtPath:staged
-                withIntermediateDirectories:YES
-                                 attributes:nil
-                                      error:nil];
-    if (copied) {
-        for (NSString *name in pngs) {
-            NSError *copyError = nil;
-            NSString *from = [source stringByAppendingPathComponent:name];
-            NSString *to = [staged stringByAppendingPathComponent:name];
-            if (![fm copyItemAtPath:from toPath:to error:&copyError]) {
-                ShibaLog([NSString stringWithFormat:@"staging %@ failed: %@",
-                    name, copyError.localizedDescription ?: @"unknown"]);
-                copied = NO;
-                break;
-            }
-        }
-    }
-    if (copied) {
-        ShibaLog([NSString stringWithFormat:@"staged %lu sprites in %@",
-            (unsigned long)pngs.count, staged]);
-        return staged;
-    }
-    ShibaLog(@"could not stage sprites in /private/var/tmp; trying the bundle path");
+    ShibaLog([NSString stringWithFormat:@"sprite root %@ (%lu PNG)", source,
+        (unsigned long)pngs]);
     return source;
 }
 
@@ -192,17 +283,23 @@ void ShibaPetRun(void (^phase)(ShibaPhase))
         }
 
         NSError *prepError = nil;
-        NSString *spriteDir = ShibaStageSprites(&prepError);
-        if (spriteDir.length == 0) {
+        NSString *spriteRoot = ShibaFindSpriteRoot(&prepError);
+        if (spriteRoot.length == 0) {
             ShibaLog([NSString stringWithFormat:@"精灵准备失败: %@",
                 prepError.localizedDescription ?: @"unknown"]);
             report(ShibaPhaseFailed);
             return;
         }
-        gStagedSpriteDir = spriteDir;
+        gStagedSpriteDir = spriteRoot;
         free(gShibaSpriteDirCopy);
-        gShibaSpriteDirCopy = strdup(spriteDir.fileSystemRepresentation);
+        gShibaSpriteDirCopy = strdup(spriteRoot.fileSystemRepresentation);
         gShibaPetSpriteDir = gShibaSpriteDirCopy;
+        if (ShibaSpriteServerStart(spriteRoot)) {
+            ShibaLog([NSString stringWithFormat:
+                @"sprite server listening on 127.0.0.1:%d", gShibaPetSpritePort]);
+        } else {
+            ShibaLog(@"sprite server could not start; bundle-path fallback only");
+        }
         (void)ShibaRequireKernelcache();
 
         report(ShibaPhaseKaslr);
